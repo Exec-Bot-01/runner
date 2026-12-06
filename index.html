@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Code Runner</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:var(--tg-theme-bg-color,#fff);--tx:var(--tg-theme-text-color,#111);--sec:var(--tg-theme-secondary-bg-color,#f1f1f1);--bt:var(--tg-theme-button-color,#2481cc);--bx:var(--tg-theme-button-text-color,#fff)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font-family:system-ui,sans-serif;padding:12px;padding-top:calc(12px + env(safe-area-inset-top,0px));padding-bottom:calc(12px + env(safe-area-inset-bottom,0px))}
+.bar{display:flex;justify-content:space-between;align-items:center}
+.tag{background:var(--bt);color:var(--bx);padding:3px 10px;border-radius:12px;font-size:13px;direction:ltr}
+h3{margin:14px 0 6px;font-size:14px;opacity:.8}
+pre{unicode-bidi:plaintext;text-align:start;background:var(--sec);border-radius:10px;padding:10px;margin:0;overflow:auto;white-space:pre-wrap;word-break:break-word;font:13px/1.6 ui-monospace,monospace}
+#code{max-height:30vh}
+#out{min-height:90px}
+.err{color:#e5484d}
+.dim{opacity:.6}
+button{background:var(--bt);color:var(--bx);border:0;border-radius:10px;padding:12px;font-size:15px;width:100%;margin-top:12px}
+button:disabled{opacity:.5}
+.st{font-size:12px;opacity:.7;margin-top:8px}
+</style>
+</head>
+<body>
+<div class="bar"><b>Code Runner</b><span class="tag" id="lang"></span></div>
+<h3>کد</h3><pre id="code"></pre>
+<h3>خروجی</h3><pre id="out"></pre>
+<div class="st" id="st"></div>
+<button id="run">▶️ اجرای دوباره</button>
+<script>
+const tg=Telegram.WebApp;tg.ready();tg.expand();
+const $=i=>document.getElementById(i);
+const PY="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/";
+const WK={
+js:`const AF=Object.getPrototypeOf(async function(){}).constructor;
+const f=a=>a.map(x=>{if(typeof x==='string')return x;try{return JSON.stringify(x,null,2)}catch(e){return String(x)}}).join(' ');
+for(const k of ['log','info','warn','error','debug'])console[k]=(...a)=>postMessage({t:k==='error'?'err':'out',v:f(a)});
+onmessage=async e=>{postMessage({t:'run'});try{await new AF(e.data)()}catch(x){postMessage({t:'err',v:x.name+': '+x.message})}postMessage({t:'done'})}`,
+py:`importScripts('${PY}pyodide.js');
+onmessage=async e=>{let py;try{postMessage({t:'load'});py=await loadPyodide({indexURL:'${PY}'});py.setStdout({batched:s=>postMessage({t:'out',v:s})});py.setStderr({batched:s=>postMessage({t:'err',v:s})});await py.loadPackagesFromImports(e.data);postMessage({t:'run'});await py.runPythonAsync(e.data)}catch(x){postMessage({t:'err',v:String(x.message||x)})}postMessage({t:'done'})}`
+};
+let w,timer,lang,code,busy=false;
+const out=(t,c)=>{const s=document.createElement('span');if(c)s.className=c;s.textContent=t+'\n';$('out').appendChild(s)};
+function stop(msg){clearTimeout(timer);if(w){w.terminate();w=null}busy=false;$('run').disabled=false;if(msg){out(msg,'err');$('st').textContent=''}}
+function run(){
+if(busy)return;busy=true;$('run').disabled=true;$('out').textContent='';$('st').textContent='';
+const t0=Date.now();
+w=new Worker(URL.createObjectURL(new Blob([WK[lang]],{type:'text/javascript'})));
+w.onmessage=e=>{const m=e.data;
+if(m.t==='out')out(m.v);
+else if(m.t==='err')out(m.v,'err');
+else if(m.t==='load')$('st').textContent='⏳ بارگذاری پایتون (بار اول چند ثانیه طول میکشه)...';
+else if(m.t==='run'){$('st').textContent='⚙️ در حال اجرا...';clearTimeout(timer);timer=setTimeout(()=>stop('⏱ اجرا بیشتر از ۱۵ ثانیه طول کشید و متوقف شد.'),15000)}
+else if(m.t==='done'){const s=((Date.now()-t0)/1000).toFixed(1);if(!$('out').textContent)out('(خروجی‌ای نداشت. با print یا console.log چیزی چاپ کن)','dim');stop();$('st').textContent='✅ تمام شد در '+s+' ثانیه'}};
+w.onerror=e=>{out(e.message||'خطای ناشناخته','err');stop()};
+w.postMessage(code)}
+async function init(){
+try{
+const d=new URLSearchParams(location.search).get('d');
+if(!d)throw 0;
+const b=atob(d.replace(/-/g,'+').replace(/_/g,'/'));
+const u=Uint8Array.from(b,c=>c.charCodeAt(0));
+const s=await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+const o=JSON.parse(s);lang=o.l;code=o.c;
+if(!WK[lang])throw 0
+}catch(e){out('❌ کدی دریافت نشد. از داخل بات کد بفرست.','err');$('run').hidden=true;return}
+$('lang').textContent=lang==='py'?'Python':'JavaScript';
+$('code').textContent=code;run()}
+$('run').onclick=run;
+init();
+</script>
+</body>
+</html>
