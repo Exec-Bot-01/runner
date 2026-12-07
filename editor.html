@@ -29,6 +29,10 @@ iframe{flex:1;width:100%;min-height:0;border:0;background:#fff}
 #con .warn{color:#fbbf24}
 #p-view.py iframe{display:none}
 #p-view.py #con{max-height:none;flex:1}
+#inrow{display:flex;gap:6px;padding:6px;background:#1e293b}
+#inrow[hidden]{display:none}
+#inp{flex:1;min-width:0;background:#0b1220;color:#e2e8f0;border:1px solid #475569;border-radius:8px;padding:10px;font:14px ui-monospace,monospace;direction:ltr;text-align:left;outline:0}
+#send{background:#16a34a;color:#fff;border:0;border-radius:8px;padding:0 16px;font-size:14px}
 </style>
 </head>
 <body>
@@ -48,6 +52,7 @@ iframe{flex:1;width:100%;min-height:0;border:0;background:#fff}
 <iframe id="fr" sandbox="allow-scripts allow-forms allow-modals allow-popups"></iframe>
 <div id="st"></div>
 <div id="con"></div>
+<div id="inrow" hidden><input id="inp" placeholder="ورودی رو بنویس..." autocomplete="off" autocapitalize="off"><button id="send">ارسال</button></div>
 </div>
 <script>
 const $=id=>document.getElementById(id);
@@ -65,38 +70,67 @@ b.onclick = () => {
   b.textContent = 'کلیک: ' + n;
   console.log('کلیک شماره', n);
 };
-<\/script>`,py:`def fib(n):
-    a, b = 0, 1
-    for _ in range(n):
-        yield a
-        a, b = b, a + b
-
-print("سلام از پایتون 🐍")
-print(list(fib(10)))
+<\/script>`,py:`name = input("اسمت چیه؟ ")
+age = int(input("چند سالته؟ "))
+print(f"سلام {name}! سال بعد {age + 1} ساله میشی 🐍")
 `};
 const HOOK='<script>(function(){function s(t,a){try{parent.postMessage({c:t,v:Array.prototype.map.call(a,function(x){if(typeof x==="string")return x;try{return JSON.stringify(x)}catch(e){return String(x)}}).join(" ")},"*")}catch(e){}}["log","warn","error"].forEach(function(k){var o=console[k];console[k]=function(){s(k,arguments);o.apply(console,arguments)}});window.onerror=function(m){s("error",[m])};window.addEventListener("unhandledrejection",function(e){s("error",[String(e.reason)])})})()<\/script>';
 const doc=c=>'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+HOOK+'<script src="https://cdn.tailwindcss.com/3.4.17"><\/script></head><body>'+c+'</body></html>';
 
 const PY='https://cdn.jsdelivr.net/pyodide/v0.26.4/full/';
+const WRAP=[
+'import sys,builtins,random,traceback',
+'class _Need(BaseException): pass',
+'def _run(code,q,seed):',
+'    try: sys.stdout.reconfigure(line_buffering=True)',
+'    except Exception: pass',
+'    i=0',
+'    random.seed(seed)',
+'    def _input(prompt=""):',
+'        nonlocal i',
+'        p=str(prompt)',
+'        if i<len(q):',
+'            v=str(q[i]); i+=1',
+'            sys.stdout.write(p+v+chr(10))',
+'            return v',
+'        sys.stdout.write(p)',
+'        raise _Need()',
+'    builtins.input=_input',
+'    try:',
+'        exec(compile(code,"main.py","exec"),{"__name__":"__main__"})',
+'        return "done"',
+'    except _Need:',
+'        return "need"',
+'    except SystemExit:',
+'        return "done"',
+'    except BaseException as e:',
+'        traceback.print_exception(type(e),e,e.__traceback__.tb_next)',
+'        return "done"',
+'    finally:',
+'        sys.stdout.flush()'
+].join('\n');
 const WK=`importScripts('${PY}pyodide.js');
+const WRAP=${JSON.stringify(WRAP)};
 let py;
 onmessage=async e=>{
 try{
 if(!py){postMessage({t:'load'});py=await loadPyodide({indexURL:'${PY}'});
-py.setStdout({batched:s=>postMessage({t:'out',v:s})});
-py.setStderr({batched:s=>postMessage({t:'err',v:s})})}
-await py.loadPackagesFromImports(e.data);
+const a=new TextDecoder(),b=new TextDecoder();
+py.setStdout({write:x=>{postMessage({t:'out',v:a.decode(x,{stream:true})});return x.length}});
+py.setStderr({write:x=>{postMessage({t:'err',v:b.decode(x,{stream:true})});return x.length}});
+py.runPython(WRAP)}
+await py.loadPackagesFromImports(e.data.code);
 postMessage({t:'run'});
-const g=py.globals.get('dict')();g.set('__name__','__main__');
-await py.runPythonAsync(e.data,{globals:g});g.destroy()
-}catch(x){postMessage({t:'err',v:String(x.message||x)})}
-postMessage({t:'done'})}`;
+const q=py.toPy(e.data.inputs),f=py.globals.get('_run');
+const r=f(e.data.code,q,e.data.seed);q.destroy();f.destroy();
+postMessage({t:r==='need'?'need':'done'})
+}catch(x){postMessage({t:'err',v:String(x.message||x)+String.fromCharCode(10)});postMessage({t:'done'})}}`;
 
-const ed=$('ed'),fr=$('fr'),con=$('con'),st=$('st');
+const ed=$('ed'),fr=$('fr'),con=$('con'),st=$('st'),inrow=$('inrow'),inp=$('inp');
 const tg=window.Telegram&&Telegram.WebApp;
 if(tg&&tg.initData){tg.ready();tg.expand()}
 const ls={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
-let lang='web',w,busy=false,timer;
+let lang='web',w,busy=false,timer,inputs=[],seed=0,curCode='';
 
 const toB64=u=>{let s='';for(const b of u)s+=String.fromCharCode(b);return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')};
 const fromB64=s=>{s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';return Uint8Array.from(atob(s),c=>c.charCodeAt(0))};
@@ -106,34 +140,43 @@ async function unpack(s){const r=new Blob([fromB64(s)]).stream().pipeThrough(new
 function show(n){['code','view'].forEach(k=>{$('p-'+k).classList.toggle('on',k===n);$('t-'+k).classList.toggle('on',k===n)})}
 function ins(t){ed.focus();ed.setRangeText(t,ed.selectionStart,ed.selectionEnd,'end');ed.dispatchEvent(new Event('input'))}
 const tab=()=>lang==='py'?'    ':'  ';
-function setLang(){$('lang').textContent=lang==='py'?'🐍 PY':'🌐 HTML';$('p-view').classList.toggle('py',lang==='py')}
+function setLang(){$('lang').textContent=lang==='py'?'🐍 PY':'🌐 HTML';$('p-view').classList.toggle('py',lang==='py');if(lang!=='py')inrow.hidden=true}
 
 const out=(t,c)=>{const d=document.createElement('div');if(c)d.className=c;d.textContent=t;con.appendChild(d);con.scrollTop=con.scrollHeight};
+const pout=(t,c)=>{const s=document.createElement('span');if(c)s.className=c;s.textContent=t;con.appendChild(s);con.scrollTop=con.scrollHeight};
 function endPy(msg){
-  clearTimeout(timer);busy=false;$('run').textContent='▶️ اجرا';
-  if(msg){if(w){w.terminate();w=null}out(msg,'error');st.textContent=''}
+  clearTimeout(timer);busy=false;$('run').textContent='▶️ اجرا';inrow.hidden=true;
+  if(msg){if(w){w.terminate();w=null}pout('\n'+msg+'\n','error');st.textContent=''}
 }
-function runPy(){
+function runPy(replay){
   if(busy)return endPy('⏹ متوقف شد.');
-  con.textContent='';st.textContent='';busy=true;$('run').textContent='⏹ توقف';
+  if(!replay){inputs=[];seed=Math.floor(Math.random()*1e9);curCode=ed.value}
+  con.textContent='';st.textContent='';inrow.hidden=true;busy=true;$('run').textContent='⏹ توقف';
   if(!w){
     w=new Worker(URL.createObjectURL(new Blob([WK],{type:'text/javascript'})));
     w.onmessage=e=>{const m=e.data;
-      if(m.t==='out')out(m.v);
-      else if(m.t==='err')out(m.v,'error');
+      if(m.t==='out')pout(m.v);
+      else if(m.t==='err')pout(m.v,'error');
       else if(m.t==='load')st.textContent='⏳ بارگذاری پایتون (بار اول چند ثانیه طول میکشه)...';
       else if(m.t==='run'){st.textContent='⚙️ در حال اجرا...';clearTimeout(timer);timer=setTimeout(()=>endPy('⏱ اجرا بیشتر از ۱۵ ثانیه طول کشید و متوقف شد.'),15000)}
-      else if(m.t==='done'){const had=con.children.length;clearTimeout(timer);busy=false;$('run').textContent='▶️ اجرا';st.textContent='✅ تمام شد';if(!had)out('(خروجی‌ای نداشت. با print چیزی چاپ کن)','warn')}};
+      else if(m.t==='need'){clearTimeout(timer);busy=false;$('run').textContent='▶️ اجرا';st.textContent='⌨️ برنامه منتظر ورودی توئه';inrow.hidden=false;inp.focus()}
+      else if(m.t==='done'){clearTimeout(timer);busy=false;$('run').textContent='▶️ اجرا';st.textContent='✅ تمام شد';if(!con.children.length)pout('(خروجی‌ای نداشت. با print چیزی چاپ کن)','warn')}};
     w.onerror=e=>endPy('❌ '+(e.message||'خطای ناشناخته'));
   }
-  w.postMessage(ed.value);
+  w.postMessage({code:curCode,inputs:inputs,seed:seed});
+}
+function sendInput(){
+  if(busy||inrow.hidden)return;
+  inputs.push(inp.value);inp.value='';runPy(true);
 }
 function run(){
   setLang();show('view');
-  if(lang==='py')return runPy();
+  if(lang==='py')return runPy(false);
   con.textContent='';st.textContent='';fr.srcdoc=doc(ed.value);
 }
 
+$('send').onclick=sendInput;
+inp.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();sendInput()}});
 $('t-code').onclick=()=>show('code');
 $('t-view').onclick=()=>{if(lang==='web')run();else{setLang();show('view')}};
 $('run').onclick=run;
