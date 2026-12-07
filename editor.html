@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Mini App Studio</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:#0f172a;color:#e2e8f0;font-family:system-ui,sans-serif;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+header{display:flex;gap:6px;padding:8px;background:#1e293b}
+header button{flex:1;background:#334155;color:inherit;border:0;border-radius:8px;padding:10px 4px;font-size:14px}
+header .on{background:#0ea5e9;color:#fff}
+header .go{background:#16a34a;color:#fff}
+header .ic{flex:0 0 42px}
+.pane{display:none;flex:1;min-height:0;flex-direction:column}
+.pane.on{display:flex}
+textarea{flex:1;width:100%;min-height:0;border:0;resize:none;outline:0;background:#0b1220;color:#e2e8f0;padding:12px;font:14px/1.6 ui-monospace,Menlo,monospace;tab-size:2;direction:ltr;text-align:left}
+#sym{display:flex;gap:4px;padding:6px;background:#1e293b;overflow-x:auto;direction:ltr}
+#sym button{flex:0 0 auto;min-width:38px;background:#334155;color:#e2e8f0;border:0;border-radius:6px;padding:9px 6px;font:16px ui-monospace,monospace}
+iframe{flex:1;width:100%;min-height:0;border:0;background:#fff}
+#con{max-height:28%;overflow:auto;background:#020617;padding:6px 10px;font:12px/1.6 ui-monospace,monospace;direction:ltr;text-align:left}
+#con:empty{display:none}
+#con .error{color:#f87171}
+#con .warn{color:#fbbf24}
+</style>
+</head>
+<body>
+<header>
+<button id="t-code">✏️ کد</button>
+<button id="t-view">👁 نتیجه</button>
+<button id="run" class="go">▶️ اجرا</button>
+<button id="share" class="ic">🔗</button>
+<button id="reset" class="ic">🗑</button>
+</header>
+<div class="pane" id="p-code">
+<textarea id="ed" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off"></textarea>
+<div id="sym"></div>
+</div>
+<div class="pane" id="p-view">
+<iframe id="fr" sandbox="allow-scripts allow-forms allow-modals allow-popups"></iframe>
+<div id="con"></div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const KEY='studio_code';
+const START=`<div class="min-h-screen flex flex-col items-center justify-center gap-4 bg-slate-900 text-white p-6">
+  <h1 class="text-3xl font-bold">سلام دنیا 👋</h1>
+  <p class="text-slate-400">این اولین مینی‌اپ منه</p>
+  <button id="b" class="px-5 py-3 rounded-xl bg-sky-500 active:scale-95 transition">کلیک: 0</button>
+</div>
+<script>
+let n = 0;
+const b = document.getElementById('b');
+b.onclick = () => {
+  n++;
+  b.textContent = 'کلیک: ' + n;
+  console.log('کلیک شماره', n);
+};
+<\/script>`;
+const HOOK='<script>(function(){function s(t,a){try{parent.postMessage({c:t,v:Array.prototype.map.call(a,function(x){if(typeof x==="string")return x;try{return JSON.stringify(x)}catch(e){return String(x)}}).join(" ")},"*")}catch(e){}}["log","warn","error"].forEach(function(k){var o=console[k];console[k]=function(){s(k,arguments);o.apply(console,arguments)}});window.onerror=function(m){s("error",[m])};window.addEventListener("unhandledrejection",function(e){s("error",[String(e.reason)])})})()<\/script>';
+const doc=c=>'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+HOOK+'<script src="https://cdn.tailwindcss.com/3.4.17"><\/script></head><body>'+c+'</body></html>';
+
+const ed=$('ed'),fr=$('fr'),con=$('con');
+const tg=window.Telegram&&Telegram.WebApp;
+if(tg&&tg.initData){tg.ready();tg.expand()}
+const ls={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+
+const toB64=u=>{let s='';for(const b of u)s+=String.fromCharCode(b);return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')};
+const fromB64=s=>{s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';return Uint8Array.from(atob(s),c=>c.charCodeAt(0))};
+async function pack(t){const st=new Blob([t]).stream().pipeThrough(new CompressionStream('deflate-raw'));return toB64(new Uint8Array(await new Response(st).arrayBuffer()))}
+async function unpack(s){const st=new Blob([fromB64(s)]).stream().pipeThrough(new DecompressionStream('deflate-raw'));return await new Response(st).text()}
+
+function show(n){['code','view'].forEach(k=>{$('p-'+k).classList.toggle('on',k===n);$('t-'+k).classList.toggle('on',k===n)})}
+function run(){con.textContent='';fr.srcdoc=doc(ed.value);show('view')}
+function ins(t){ed.focus();ed.setRangeText(t,ed.selectionStart,ed.selectionEnd,'end');ed.dispatchEvent(new Event('input'))}
+
+$('t-code').onclick=()=>show('code');
+$('t-view').onclick=run;
+$('run').onclick=run;
+$('reset').onclick=()=>{if(confirm('کد به نمونه‌ی اولیه برگرده؟')){ed.value=START;ls.set(KEY,START)}};
+$('share').onclick=async()=>{
+  const u=location.origin+location.pathname+'?v='+await pack(ed.value);
+  if(u.length>8000)return alert('کد برای لینک خیلی طولانیه.');
+  try{await navigator.clipboard.writeText(u);alert('لینک کپی شد ✅')}catch(e){prompt('لینک رو کپی کن:',u)}
+};
+
+let t;
+ed.addEventListener('input',()=>{clearTimeout(t);t=setTimeout(()=>ls.set(KEY,ed.value),400)});
+ed.addEventListener('keydown',e=>{if(e.key==='Tab'){e.preventDefault();ins('  ')}});
+
+const SYM=['⇥','<','>','/','{','}','(',')','[',']','"',"'",'=',';',':','`','$','#','.',',','!','+','-','*','&','|','_'];
+SYM.forEach(s=>{const b=document.createElement('button');b.type='button';b.textContent=s;b.onpointerdown=ev=>{ev.preventDefault();ins(s==='⇥'?'  ':s)};$('sym').appendChild(b)});
+
+addEventListener('message',e=>{
+  if(e.source!==fr.contentWindow||!e.data||!e.data.c)return;
+  const d=document.createElement('div');
+  d.className=e.data.c;
+  d.textContent=(e.data.c==='error'?'❌ ':'› ')+e.data.v;
+  con.appendChild(d);
+  while(con.children.length>200)con.removeChild(con.firstChild);
+  con.scrollTop=con.scrollHeight;
+});
+
+(async()=>{
+  let code=ls.get(KEY)||START,shared=false;
+  const v=new URLSearchParams(location.search).get('v');
+  if(v){try{code=await unpack(v);shared=true}catch(e){}}
+  ed.value=code;
+  if(shared)run();else show('code');
+})();
+</script>
+</body>
+</html>
