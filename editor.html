@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Mini App Studio</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="config.js"></script>
 <style>
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
@@ -130,7 +131,28 @@ const ed=$('ed'),fr=$('fr'),con=$('con'),st=$('st'),inrow=$('inrow'),inp=$('inp'
 const tg=window.Telegram&&Telegram.WebApp;
 if(tg&&tg.initData){tg.ready();tg.expand()}
 const ls={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
-let lang='web',w,busy=false,timer,inputs=[],seed=0,curCode='';
+let lang='web',w,busy=false,timer,inputs=[],seed=0,curCode='',shared=false,lastPub=null;
+
+const CFG=window.CFG||{};
+const cloud=!!(CFG.URL&&CFG.KEY);
+const hdr=()=>{const h={apikey:CFG.KEY,'Content-Type':'application/json'};if(CFG.KEY.startsWith('eyJ'))h.Authorization='Bearer '+CFG.KEY;return h};
+const rid=()=>{const a='abcdefghijklmnopqrstuvwxyz0123456789';return Array.from(crypto.getRandomValues(new Uint8Array(8)),x=>a[x%36]).join('')};
+async function loadProject(id){
+  const r=await fetch(CFG.URL+'/rest/v1/projects?id=eq.'+encodeURIComponent(id)+'&select=lang,code',{headers:hdr()});
+  if(!r.ok)throw 0;
+  const j=await r.json();
+  if(!j.length)throw 0;
+  return j[0];
+}
+async function publish(){
+  for(let i=0;i<3;i++){
+    const id=rid();
+    const r=await fetch(CFG.URL+'/rest/v1/projects',{method:'POST',headers:Object.assign(hdr(),{Prefer:'return=minimal'}),body:JSON.stringify({id:id,lang:lang,code:ed.value})});
+    if(r.ok)return id;
+    if(r.status!==409)throw 0;
+  }
+  throw 0;
+}
 
 const toB64=u=>{let s='';for(const b of u)s+=String.fromCharCode(b);return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')};
 const fromB64=s=>{s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';return Uint8Array.from(atob(s),c=>c.charCodeAt(0))};
@@ -181,20 +203,30 @@ $('t-code').onclick=()=>show('code');
 $('t-view').onclick=()=>{if(lang==='web')run();else{setLang();show('view')}};
 $('run').onclick=run;
 $('lang').onclick=()=>{
-  ls.set(KEYS[lang],ed.value);
+  if(!shared)ls.set(KEYS[lang],ed.value);
+  shared=false;
   lang=lang==='web'?'py':'web';
   ed.value=ls.get(KEYS[lang])||START[lang];
   setLang();show('code');
 };
-$('reset').onclick=()=>{if(confirm('کد به نمونه‌ی اولیه برگرده؟')){ed.value=START[lang];ls.set(KEYS[lang],START[lang])}};
+$('reset').onclick=()=>{if(confirm('کد به نمونه‌ی اولیه برگرده؟')){shared=false;ed.value=START[lang];ls.set(KEYS[lang],START[lang])}};
 $('share').onclick=async()=>{
-  const u=location.origin+location.pathname+'?'+(lang==='py'?'p':'v')+'='+await pack(ed.value);
-  if(u.length>8000)return alert('کد برای لینک خیلی طولانیه.');
-  try{await navigator.clipboard.writeText(u);alert('لینک کپی شد ✅')}catch(e){prompt('لینک رو کپی کن:',u)}
+  let u='';
+  if(cloud){
+    if(ed.value.length>100000)return alert('کد بیشتر از ۱۰۰ هزار کاراکتره و نمیشه منتشرش کرد.');
+    try{
+      if(!(lastPub&&lastPub.code===ed.value&&lastPub.lang===lang))lastPub={code:ed.value,lang:lang,id:await publish()};
+      u=location.origin+location.pathname+'?id='+lastPub.id;
+    }catch(e){return alert('انتشار انجام نشد. اینترنت و فایل config.js رو چک کن.')}
+  }else{
+    u=location.origin+location.pathname+'?'+(lang==='py'?'p':'v')+'='+await pack(ed.value);
+    if(u.length>8000)return alert('کد برای لینک خیلی طولانیه.');
+  }
+  try{await navigator.clipboard.writeText(u);alert('لینک کپی شد ✅\n'+u)}catch(e){prompt('لینک رو کپی کن:',u)}
 };
 
 let t;
-ed.addEventListener('input',()=>{clearTimeout(t);t=setTimeout(()=>ls.set(KEYS[lang],ed.value),400)});
+ed.addEventListener('input',()=>{clearTimeout(t);t=setTimeout(()=>{if(!shared)ls.set(KEYS[lang],ed.value)},400)});
 ed.addEventListener('keydown',e=>{if(e.key==='Tab'){e.preventDefault();ins(tab())}});
 ed.addEventListener('beforeinput',e=>{
   if(e.inputType!=='insertLineBreak')return;
@@ -215,8 +247,21 @@ addEventListener('message',e=>{
 
 (async()=>{
   const q=new URLSearchParams(location.search);
+  const pid=q.get('id');
+  if(pid){
+    if(!cloud)alert('تنظیمات دیتابیس (config.js) پیدا نشد.');
+    else{
+      try{
+        const p=await loadProject(pid);
+        lang=p.lang;ed.value=p.code;shared=true;lastPub={code:p.code,lang:p.lang,id:pid};
+        setLang();
+        if(lang==='web')run();else show('code');
+        return;
+      }catch(e){alert('این پروژه پیدا نشد.')}
+    }
+  }
   if(q.get('p'))lang='py';
-  let code=ls.get(KEYS[lang])||START[lang],shared=false;
+  let code=ls.get(KEYS[lang])||START[lang];
   const v=q.get('p')||q.get('v');
   if(v){try{code=await unpack(v);shared=true}catch(e){}}
   ed.value=code;setLang();
