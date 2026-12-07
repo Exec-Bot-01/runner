@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Mini App</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="config.js"></script>
+<style>
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:#0f172a;color:#e2e8f0;font-family:system-ui,sans-serif}
+body.web{background:#fff}
+#msg{display:flex;height:100%;align-items:center;justify-content:center;padding:20px;text-align:center}
+#web{position:fixed;left:0;right:0;top:env(safe-area-inset-top,0px);bottom:env(safe-area-inset-bottom,0px);width:100%;height:auto;border:0;background:#fff;display:none}
+#py{display:none;flex-direction:column;height:100%;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+#con{flex:1;overflow:auto;padding:12px;font:13px/1.7 ui-monospace,Menlo,monospace;direction:ltr;text-align:left;white-space:pre-wrap;word-break:break-word}
+#con .error{color:#f87171}
+#con .warn{color:#fbbf24}
+#st{padding:4px 12px;font-size:12px;opacity:.7}
+#st:empty{display:none}
+#inrow{display:flex;gap:6px;padding:8px;background:#1e293b}
+#inrow[hidden]{display:none}
+#inp{flex:1;min-width:0;background:#0b1220;color:#e2e8f0;border:1px solid #475569;border-radius:8px;padding:10px;font:14px ui-monospace,monospace;direction:ltr;text-align:left;outline:0}
+#send{background:#16a34a;color:#fff;border:0;border-radius:8px;padding:0 16px;font-size:14px}
+#again{margin:8px;background:#334155;color:#e2e8f0;border:0;border-radius:8px;padding:10px;font-size:14px}
+</style>
+</head>
+<body>
+<div id="msg"></div>
+<iframe id="web" sandbox="allow-scripts allow-forms allow-modals allow-popups"></iframe>
+<div id="py">
+<div id="con"></div>
+<div id="st"></div>
+<div id="inrow" hidden><input id="inp" placeholder="ورودی رو بنویس..." autocomplete="off" autocapitalize="off"><button id="send">ارسال</button></div>
+<button id="again">🔄 اجرای دوباره</button>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const tg=window.Telegram&&Telegram.WebApp;
+if(tg&&tg.initData){tg.ready();tg.expand()}
+const CFG=window.CFG||{};
+const msg=t=>{$('msg').style.display='flex';$('msg').textContent=t};
+const doc=c=>'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script src="https://cdn.tailwindcss.com/3.4.17"><\/script></head><body>'+c+'</body></html>';
+
+const PY='https://cdn.jsdelivr.net/pyodide/v0.26.4/full/';
+const WRAP=[
+'import sys,builtins,random,traceback',
+'class _Need(BaseException): pass',
+'def _run(code,q,seed):',
+'    try: sys.stdout.reconfigure(line_buffering=True)',
+'    except Exception: pass',
+'    i=0',
+'    random.seed(seed)',
+'    def _input(prompt=""):',
+'        nonlocal i',
+'        p=str(prompt)',
+'        if i<len(q):',
+'            v=str(q[i]); i+=1',
+'            sys.stdout.write(p+v+chr(10))',
+'            return v',
+'        sys.stdout.write(p)',
+'        raise _Need()',
+'    builtins.input=_input',
+'    try:',
+'        exec(compile(code,"main.py","exec"),{"__name__":"__main__"})',
+'        return "done"',
+'    except _Need:',
+'        return "need"',
+'    except SystemExit:',
+'        return "done"',
+'    except BaseException as e:',
+'        traceback.print_exception(type(e),e,e.__traceback__.tb_next)',
+'        return "done"',
+'    finally:',
+'        sys.stdout.flush()'
+].join('\n');
+const WK=`importScripts('${PY}pyodide.js');
+const WRAP=${JSON.stringify(WRAP)};
+let py;
+onmessage=async e=>{
+try{
+if(!py){postMessage({t:'load'});py=await loadPyodide({indexURL:'${PY}'});
+const a=new TextDecoder(),b=new TextDecoder();
+py.setStdout({write:x=>{postMessage({t:'out',v:a.decode(x,{stream:true})});return x.length}});
+py.setStderr({write:x=>{postMessage({t:'err',v:b.decode(x,{stream:true})});return x.length}});
+py.runPython(WRAP)}
+await py.loadPackagesFromImports(e.data.code);
+postMessage({t:'run'});
+const q=py.toPy(e.data.inputs),f=py.globals.get('_run');
+const r=f(e.data.code,q,e.data.seed);q.destroy();f.destroy();
+postMessage({t:r==='need'?'need':'done'})
+}catch(x){postMessage({t:'err',v:String(x.message||x)+String.fromCharCode(10)});postMessage({t:'done'})}}`;
+
+const con=$('con'),st=$('st'),inrow=$('inrow'),inp=$('inp');
+let w,busy=false,timer,inputs=[],seed=0,code='';
+const pout=(t,c)=>{const s=document.createElement('span');if(c)s.className=c;s.textContent=t;con.appendChild(s);con.scrollTop=con.scrollHeight};
+function endPy(m){
+  clearTimeout(timer);busy=false;inrow.hidden=true;
+  if(w){w.terminate();w=null}
+  if(m){pout('\n'+m+'\n','error');st.textContent=''}
+}
+function runPy(replay){
+  if(busy)return;
+  if(!replay){inputs=[];seed=Math.floor(Math.random()*1e9)}
+  con.textContent='';st.textContent='';inrow.hidden=true;busy=true;
+  if(!w){
+    w=new Worker(URL.createObjectURL(new Blob([WK],{type:'text/javascript'})));
+    w.onmessage=e=>{const m=e.data;
+      if(m.t==='out')pout(m.v);
+      else if(m.t==='err')pout(m.v,'error');
+      else if(m.t==='load')st.textContent='⏳ بارگذاری پایتون (بار اول چند ثانیه طول میکشه)...';
+      else if(m.t==='run'){st.textContent='⚙️ در حال اجرا...';clearTimeout(timer);timer=setTimeout(()=>endPy('⏱ اجرا بیشتر از ۱۵ ثانیه طول کشید و متوقف شد.'),15000)}
+      else if(m.t==='need'){clearTimeout(timer);busy=false;st.textContent='⌨️ برنامه منتظر ورودی توئه';inrow.hidden=false;inp.focus()}
+      else if(m.t==='done'){clearTimeout(timer);busy=false;st.textContent='✅ تمام شد';if(!con.children.length)pout('(خروجی‌ای نداشت)','warn')}};
+    w.onerror=e=>endPy('❌ '+(e.message||'خطای ناشناخته'));
+  }
+  w.postMessage({code:code,inputs:inputs,seed:seed});
+}
+function sendInput(){
+  if(busy||inrow.hidden)return;
+  inputs.push(inp.value);inp.value='';runPy(true);
+}
+$('send').onclick=sendInput;
+inp.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();sendInput()}});
+$('again').onclick=()=>{endPy();runPy(false)};
+
+(async()=>{
+  const id=new URLSearchParams(location.search).get('id');
+  if(!id||!CFG.URL||!CFG.KEY)return msg('❌ پروژه‌ای مشخص نشده.');
+  msg('⏳ در حال بارگذاری...');
+  let p;
+  try{
+    const h={apikey:CFG.KEY};
+    if(CFG.KEY.startsWith('eyJ'))h.Authorization='Bearer '+CFG.KEY;
+    const r=await fetch(CFG.URL+'/rest/v1/projects?id=eq.'+encodeURIComponent(id)+'&select=lang,code',{headers:h});
+    if(!r.ok)throw 0;
+    const j=await r.json();
+    if(!j.length)throw 0;
+    p=j[0];
+  }catch(e){return msg('❌ این پروژه پیدا نشد.')}
+  $('msg').style.display='none';
+  if(p.lang==='web'){
+    document.body.className='web';
+    $('web').srcdoc=doc(p.code);
+    $('web').style.display='block';
+  }else{
+    code=p.code;
+    $('py').style.display='flex';
+    runPy(false);
+  }
+})();
+</script>
+</body>
+</html>
